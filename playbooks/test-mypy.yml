@@ -1,0 +1,32 @@
+---
+- name: Run mypy
+  hosts: all
+
+  vars:
+    uv: "{{ ensure_uv_executable | default(ansible_user_dir + '/.local/uv/bin/uv') }}"
+
+  environment:
+    UV_PYTHON_DOWNLOADS: never
+
+  tasks:
+    - name: Install dependencies
+      ansible.builtin.shell:
+        executable: /bin/bash
+        chdir: "{{ zuul.project.src_dir }}"
+        cmd: |
+          set -e
+          set -o pipefail
+          set -x
+
+          {{ uv }} sync --locked --no-dev --group typecheck
+
+    - name: Run mypy
+      ansible.builtin.shell:
+        executable: /bin/bash
+        chdir: "{{ zuul.project.src_dir }}"
+        cmd: |
+          set -e
+          set -o pipefail
+          set -x
+
+          {{ uv }} run --locked --no-dev --group typecheck mypy --ignore-missing-imports .

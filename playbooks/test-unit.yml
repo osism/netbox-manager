@@ -3,7 +3,11 @@
   hosts: all
 
   vars:
-    python_venv_dir: /tmp/venv
+    uv: "{{ ensure_uv_executable | default(ansible_user_dir + '/.local/uv/bin/uv') }}"
+
+  environment:
+    # Test with the node's own Python, never one uv downloads.
+    UV_PYTHON_DOWNLOADS: never
 
   tasks:
     - name: Install dependencies
@@ -15,8 +19,7 @@
           set -o pipefail
           set -x
 
-          {{ python_venv_dir }}/bin/pipenv install --dev --deploy
-          {{ python_venv_dir }}/bin/pipenv run pip install .
+          {{ uv }} sync --locked
 
     - name: Run pytest
       ansible.builtin.shell:
@@ -27,4 +30,4 @@
           set -o pipefail
           set -x
 
-          {{ python_venv_dir }}/bin/pipenv run pytest
+          {{ uv }} run --locked pytest

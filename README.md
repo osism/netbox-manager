@@ -9,7 +9,7 @@ with consistent configuration management.
 ## Installation
 
 ```
-$ pipenv shell
+$ python3 -m venv .venv && source .venv/bin/activate
 $ pip install netbox-manager
 $ ansible-galaxy collection install -r requirements.yml
 ```
@@ -30,7 +30,6 @@ VERBOSE = true
 ## Usage
 
 ```
-$ pipenv shell
 $ netbox-manager --help
 
  Usage: netbox-manager [OPTIONS]
@@ -336,23 +335,27 @@ The example implements a typical leaf-spine architecture:
 
 ## Testing
 
-Unit tests live under `tests/unit/`. The test suite requires Python 3.10 or
-newer (the pinned `pytest` version drops support for older interpreters); the
-Zuul job runs against Python 3.13. To run them locally:
+Dependencies are declared as ranges in `pyproject.toml`; the exact versions
+used for development and CI are locked in `uv.lock`, managed with
+[uv](https://docs.astral.sh/uv/). netbox-manager requires Python 3.12 or
+newer; the Zuul jobs run on Python 3.13 (unit tests) and 3.12 (E2E). Unit
+tests live under `tests/unit/`. To run them locally:
 
 ```
-$ pip install -r requirements.txt -r test-requirements.txt
-$ pip install -e .
-$ pytest tests/unit
+$ uv sync
+$ uv run pytest
 ```
 
-Alternatively, with pipenv:
+`uv sync` creates `.venv` with the project, its dependencies and the `dev`
+group. To type-check with the locked mypy and stubs:
 
 ```
-$ pipenv install --dev
-$ pipenv run pip install -e .
-$ pipenv run pytest
+$ uv run --group typecheck mypy --ignore-missing-imports .
 ```
+
+After changing dependencies in `pyproject.toml`, run `uv lock` and commit
+`uv.lock` with the change; CI installs with `uv sync --locked`, which fails
+when the lock does not match `pyproject.toml`.
 
 The unit-test suite is executed in CI via the `netbox-manager-unit-tests`
 Zuul job. Coverage rollout is tracked in

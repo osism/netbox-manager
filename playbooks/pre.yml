@@ -4,4 +4,4 @@
 
   roles:
     - ensure-pip
-    - ensure-pipenv
+    - ensure-uv

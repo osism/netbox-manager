@@ -2,5 +2,16 @@
   "extends": [
     "github>osism/renovate-config",
     "github>osism/renovate-config:docker"
-  ]
+  ],
+  "packageRules": [
+    {
+      "description": "pyproject.toml declares ranges; in-range updates only move uv.lock",
+      "matchManagers": ["pep621"],
+      "rangeStrategy": "update-lockfile"
+    }
+  ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 9am on monday"]
+  }
 }

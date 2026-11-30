@@ -9,9 +9,9 @@ netbox-manager is a Python CLI tool that automates NetBox infrastructure managem
 ## Key Commands
 
 ```bash
-# Development setup
-pipenv shell
-pip install -e .
+# Development setup (dependencies: pyproject.toml ranges, pinned in uv.lock)
+uv sync
+source .venv/bin/activate
 ansible-galaxy collection install -r requirements.yml
 
 # Run the application
@@ -25,11 +25,13 @@ netbox-manager export-archive --image  # Export to netbox-export.img (Linux only
 
 # Linting and type checking
 flake8  # Uses .flake8 config (max line length: 200)
-mypy netbox_manager/  # Type checking (excludes doc/)
+uv run --group typecheck mypy --ignore-missing-imports .  # Type checking (excludes doc/)
 
 # Unit tests
-pip install -r test-requirements.txt  # or: pipenv install --dev
-pytest tests/unit  # Run all unit tests
+uv run pytest  # Run all unit tests
+
+# After editing dependencies in pyproject.toml
+uv lock  # commit uv.lock together with pyproject.toml
 
 # Update example files from upstream
 gilt overlay  # Updates example/ from osism/testbed repository

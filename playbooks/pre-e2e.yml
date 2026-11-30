@@ -48,7 +48,7 @@
 
   roles:
     - ensure-pip
-    - ensure-pipenv
+    - ensure-uv
     - ensure-docker
 
   tasks:
