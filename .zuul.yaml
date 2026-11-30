@@ -25,6 +25,15 @@
       pypi_twine_executable: "/tmp/venv/bin/python -m twine"
 
 - job:
+    name: netbox-manager-mypy
+    description: |
+      mypy against the locked environment. Replaces the shared mypy job,
+      which installs requirements.txt; the type stubs are locked in the
+      typecheck dependency group instead of installed with --install-types.
+    pre-run: playbooks/pre.yml
+    run: playbooks/test-mypy.yml
+
+- job:
     name: netbox-manager-unit-tests
     pre-run: playbooks/pre.yml
     run: playbooks/test-unit.yml
@@ -42,7 +51,7 @@
     check:
       jobs:
         - flake8
-        - mypy
+        - netbox-manager-mypy
         - netbox-manager-unit-tests
         - netbox-manager-e2e
         - python-black
@@ -50,7 +59,7 @@
     periodic-daily:
       jobs:
         - flake8
-        - mypy
+        - netbox-manager-mypy
         - netbox-manager-unit-tests
         - netbox-manager-e2e
         - python-black

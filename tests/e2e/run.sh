@@ -13,7 +13,7 @@
 #
 # Must be run from a checkout with the example/ data present; the helper
 # scripts and netbox-manager itself need to be on PATH (activate the
-# virtualenv first, e.g. `pipenv run make e2e`).
+# virtualenv first, e.g. `uv run make e2e`).
 #
 # Environment overrides: see deploy_netbox.sh, plus
 #   NETBOX_TOKEN   shared superuser/client API token (default: random)

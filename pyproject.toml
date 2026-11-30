@@ -19,16 +19,50 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14"
 ]
-requires-python = ">=3.8"
-dynamic = ["dependencies", "version"]
+requires-python = ">=3.12"
+dynamic = ["version"]
+# Ranges, not pins: this is what a `pip install netbox-manager` resolves
+# against. The exact versions used in CI live in uv.lock. Lower bounds are
+# the versions the lock held when the ranges were introduced.
+dependencies = [
+    "GitPython>=3.2.1",
+    "Jinja2>=3.1.6",
+    "PyYAML>=6.0.4",
+    # ansible-core minor releases carry breaking changes; move the cap
+    # deliberately, together with the OSISM runtime pin.
+    "ansible-core>=2.19.11,<2.20",
+    "ansible-runner>=2.4.3",
+    "dynaconf>=3.3.5",
+    "loguru>=0.8.0",
+    "pynetbox>=7.9.0",
+    "requests>=2.34.2",
+    "typer>=0.29.2",
+    "typing_extensions>=4.16.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-mock>=3.17.0",
+    "python-gilt>=2.2.5",
+]
+typecheck = [
+    "mypy>=1.20.2",
+    "types-PyYAML",
+    "types-simplejson",
+]
+
+[tool.uv]
+# setuptools-git-versioning derives the version from the git commit and
+# tags, so uv must rebuild the editable install when either changes, not
+# only when pyproject.toml does. Otherwise `netbox-manager --version`
+# reports the revision of an earlier sync.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.mypy]
 exclude = ["doc"]
@@ -46,9 +80,6 @@ addopts = "-ra --strict-markers"
 
 [tool.setuptools]
 packages = ["netbox_manager"]
-
-[tool.setuptools.dynamic]
-dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools-git-versioning]
 enabled = true
