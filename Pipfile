@@ -12,10 +12,7 @@ ansible-runner = "==2.4.3"
 dynaconf = "==3.3.5"
 loguru = "==0.8.0"
 pynetbox = "==7.9.0"
-setuptools = "==84.2.1"
-sushy = "==5.14.0"
 typer = "==0.29.2"
-yamale = "==6.1.0"
 
 [dev-packages]
 python-gilt = "==2.2.5"
