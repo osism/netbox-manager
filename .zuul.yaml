@@ -26,17 +26,23 @@
 
 - job:
     name: netbox-manager-mypy
+    parent: tox
     description: |
-      mypy against the locked environment. Replaces the shared mypy job,
-      which installs requirements.txt; the type stubs are locked in the
-      typecheck dependency group instead of installed with --install-types.
-    pre-run: playbooks/pre.yml
-    run: playbooks/test-mypy.yml
+      Run `tox -e mypy`: mypy from the locked typecheck dependency group,
+      installed from uv.lock by tox-uv. The same command runs locally.
+    vars:
+      tox_envlist: mypy
+      tox_install_siblings: false
 
 - job:
     name: netbox-manager-unit-tests
-    pre-run: playbooks/pre.yml
-    run: playbooks/test-unit.yml
+    parent: tox
+    description: |
+      Run `tox -e test`: pytest from the locked dev dependency group,
+      installed from uv.lock by tox-uv. The same command runs locally.
+    vars:
+      tox_envlist: test
+      tox_install_siblings: false
 
 - job:
     name: netbox-manager-e2e
