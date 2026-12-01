@@ -1469,19 +1469,151 @@ def group_devices_by_cluster(
     return clusters_dict
 
 
+_BAY_OFFSETS_LOOKUP_FAILED: Any = object()
+
+
+def _bay_name_offset(bay_name: Optional[str]) -> Optional[int]:
+    """Trailing integer of the bay name minus 1, or None."""
+    if not bay_name:
+        return None
+    match = re.search(r"(\d+)$", bay_name)
+    if not match:
+        return None
+    offset = int(match.group(1)) - 1
+    if offset < 0:
+        return None
+    return offset
+
+
+def _get_device_type_bay_offsets(
+    netbox_api: pynetbox.api, device_type_id: int, cache: Dict[int, Any]
+) -> Any:
+    """loopback_bay_offsets of a device type, fetched at most once per run."""
+    if device_type_id in cache:
+        return cache[device_type_id]
+
+    try:
+        device_type = netbox_api.dcim.device_types.get(device_type_id)
+    except Exception as e:
+        logger.error(
+            f"Error retrieving loopback_bay_offsets of device type id {device_type_id}: {e}"
+        )
+        bay_offsets = _BAY_OFFSETS_LOOKUP_FAILED
+    else:
+        custom_fields = getattr(device_type, "custom_fields", None)
+        bay_offsets = (
+            custom_fields.get("loopback_bay_offsets") if custom_fields else None
+        )
+
+    cache[device_type_id] = bay_offsets
+    return bay_offsets
+
+
+def _resolve_loopback_placement(
+    netbox_api: pynetbox.api,
+    device: Any,
+    devices_by_id: Dict[int, Any],
+    bay_offsets_cache: Dict[int, Any],
+) -> Optional[Tuple[Any, int]]:
+    """Return (rack_device, device_offset), or None when the device is skipped."""
+    name = device.name
+
+    explicit: Optional[int] = None
+    if hasattr(device, "custom_fields") and device.custom_fields:
+        raw = device.custom_fields.get("loopback_device_offset")
+        if raw is not None:
+            try:
+                explicit = int(raw)
+            except (ValueError, TypeError):
+                logger.warning(
+                    f"Device '{name}' has invalid loopback_device_offset '{raw}' (not convertible to int), skipping loopback generation"
+                )
+                return None
+
+    parent = getattr(device, "parent_device", None)
+    if parent is None:
+        return device, (0 if explicit is None else explicit)
+
+    rack_device = devices_by_id.get(parent.id)
+    if rack_device is None:
+        logger.warning(
+            f"Device '{name}' is installed in a bay of device id {parent.id}, which NetBox did not return, skipping loopback generation"
+        )
+        return None
+
+    bay_name = getattr(getattr(parent, "device_bay", None), "name", None)
+    if explicit is not None:
+        device_offset, source = explicit, "device custom field"
+    else:
+        device_type_id = getattr(getattr(rack_device, "device_type", None), "id", None)
+        bay_offsets = (
+            _get_device_type_bay_offsets(netbox_api, device_type_id, bay_offsets_cache)
+            if device_type_id is not None
+            else None
+        )
+
+        if bay_offsets is _BAY_OFFSETS_LOOKUP_FAILED:
+            logger.warning(
+                f"Device '{name}': loopback_bay_offsets of the device type of '{rack_device.name}' could not be read, skipping loopback generation"
+            )
+            return None
+        if bay_offsets is not None and not isinstance(bay_offsets, dict):
+            logger.warning(
+                f"Device type of '{rack_device.name}' has invalid loopback_bay_offsets (expected an object mapping bay name to offset), skipping loopback generation for device '{name}'"
+            )
+            return None
+
+        if bay_offsets is not None and bay_name in bay_offsets:
+            value = bay_offsets[bay_name]
+            try:
+                device_offset = int(value)
+            except (ValueError, TypeError):
+                logger.warning(
+                    f"Device type of '{rack_device.name}' has invalid loopback_bay_offsets entry '{value}' for bay '{bay_name}' "
+                    f"(not convertible to int), skipping loopback generation for device '{name}'"
+                )
+                return None
+            source = "device type mapping"
+        else:
+            derived = _bay_name_offset(bay_name)
+            if derived is None:
+                logger.warning(
+                    f"Device '{name}' is installed in bay '{bay_name}' of '{rack_device.name}', but no loopback offset can be derived from the bay name; "
+                    "set loopback_device_offset on the device or loopback_bay_offsets on the device type, skipping loopback generation"
+                )
+                return None
+            device_offset, source = derived, "bay name"
+
+    logger.debug(
+        f"Device '{name}' in bay '{bay_name}' of '{rack_device.name}': loopback offset {device_offset} ({source})"
+    )
+    return rack_device, device_offset
+
+
 def calculate_loopback_ips(
     device: Any,
     ipv4_network: Any,
     ipv6_network: Optional[Any],
     offset: int,
     multiplicator: int = 2,
+    rack_device: Optional[Any] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Calculate IPv4 and IPv6 loopback addresses for a device."""
-    position = getattr(device, "position", None)
+    """Calculate IPv4 and IPv6 loopback addresses for a device.
+
+    The rack position is read from ``rack_device`` when it is given and is not
+    ``device``: the chassis of a device installed in a device bay.
+    """
+    position_source = device if rack_device is None else rack_device
+    position = getattr(position_source, "position", None)
     if position is None:
-        logger.warning(
-            f"Device '{device.name}' has no rack position, skipping loopback generation"
-        )
+        if position_source is device:
+            logger.warning(
+                f"Device '{device.name}' has no rack position, skipping loopback generation"
+            )
+        else:
+            logger.warning(
+                f"Device '{device.name}' is installed in a bay of '{position_source.name}', which has no rack position, skipping loopback generation"
+            )
         return None, None
 
     # Validate position is an integer
@@ -1489,11 +1621,11 @@ def calculate_loopback_ips(
         try:
             position = int(position)
             logger.debug(
-                f"Device '{device.name}' position converted from {type(getattr(device, 'position', None)).__name__} to int: {position}"
+                f"Device '{device.name}' position converted from {type(getattr(position_source, 'position', None)).__name__} to int: {position}"
             )
         except (ValueError, TypeError) as e:
             logger.warning(
-                f"Device '{device.name}' has invalid position '{getattr(device, 'position', None)}' (not convertible to int), skipping loopback generation: {e}"
+                f"Device '{device.name}' has invalid position '{getattr(position_source, 'position', None)}' (not convertible to int), skipping loopback generation: {e}"
             )
             return None, None
 
@@ -1539,8 +1671,12 @@ def _generate_cluster_loopback_tasks() -> Dict[str, List[Dict[str, Any]]]:
     logger.info("Analyzing devices with clusters for loopback IP generation...")
 
     # Get all devices with clusters assigned
-    all_devices = netbox_api.dcim.devices.all()
+    all_devices = list(netbox_api.dcim.devices.all())
     devices_with_clusters = [device for device in all_devices if device.cluster]
+    # The chassis of a device in a bay usually has no cluster, so look it up
+    # among all devices.
+    devices_by_id = {device.id: device for device in all_devices}
+    bay_offsets_cache: Dict[int, Any] = {}
 
     for device in devices_with_clusters:
         logger.debug(f"Found device {device.name} with cluster {device.cluster.name}")
@@ -1620,12 +1756,20 @@ def _generate_cluster_loopback_tasks() -> Dict[str, List[Dict[str, Any]]]:
                     )
                     continue
 
+                placement = _resolve_loopback_placement(
+                    netbox_api, device, devices_by_id, bay_offsets_cache
+                )
+                if placement is None:
+                    continue
+                rack_device, device_offset = placement
+
                 ipv4_addr, ipv6_addr = calculate_loopback_ips(
                     device,
                     ipv4_network,
                     ipv6_network,
-                    loopback_offset_ipv4,
+                    loopback_offset_ipv4 + device_offset,
                     loopback_multiplicator,
+                    rack_device=rack_device,
                 )
 
                 if ipv4_addr:
