@@ -66,8 +66,8 @@ def make_device():
     Returns a factory producing a :class:`types.SimpleNamespace` that exposes
     only the attributes the helpers in :mod:`netbox_manager.main` read from a
     pynetbox device -- ``id``, ``name``, ``role`` (with ``slug`` / ``name``),
-    ``device_type`` (with ``model``) and ``custom_fields``. No live NetBox or
-    full ``pynetbox`` mock is involved.
+    ``device_type`` (with ``model`` / ``id``), ``custom_fields`` and
+    ``parent_device``. No live NetBox or full ``pynetbox`` mock is involved.
 
     Keyword arguments of the factory:
         name: Device name.
@@ -79,8 +79,13 @@ def make_device():
             ``all_devices_dict``.
         role_slug / role_name: Attributes for ``device.role``; when both are
             omitted ``device.role`` is ``None`` (an unset role).
-        device_type_model: ``model`` for ``device.device_type``; when omitted
-            ``device.device_type`` is ``None``.
+        device_type_model / device_type_id: ``model`` / ``id`` for
+            ``device.device_type``, which carries only the attributes that were
+            passed; when both are omitted ``device.device_type`` is ``None``.
+            ``_resolve_loopback_placement`` reads the ``id`` off a chassis to
+            fetch its device type. A device type built from an ``id`` alone has
+            no ``model`` attribute, because a ``model`` of ``None`` would make
+            ``should_have_loopback_interface`` raise on ``.lower()``.
         custom_fields: Mapping for ``device.custom_fields`` (defaults to ``{}``).
         cluster: ``device.cluster`` -- a ``make_cluster`` object (or ``None``,
             the default, for a device with no cluster). Always present as an
@@ -88,6 +93,10 @@ def make_device():
             ``device.cluster`` read never raises ``AttributeError``.
         position: ``device.position`` -- the rack position
             ``calculate_loopback_ips`` reads (defaults to ``None``).
+        parent_device: ``device.parent_device`` -- ``None`` (the default) for a
+            rack-mounted device, or a bag exposing ``id`` / ``name`` /
+            ``device_bay.name`` for a device installed in a bay of a chassis,
+            the shape NetBox's device serializer returns.
 
     The Tier 5 generator tests (#253) read ``id`` / ``cluster`` / ``position``
     and the Tier 6 autoconf tests (#254) read ``id``; the Tier 1 helper tests
@@ -103,9 +112,11 @@ def make_device():
         role_slug=None,
         role_name=None,
         device_type_model=None,
+        device_type_id=None,
         custom_fields=None,
         cluster=None,
         position=None,
+        parent_device=None,
     ):
         if role_slug is None and role_name is None:
             role = None
@@ -116,11 +127,14 @@ def make_device():
             if role_name is not None:
                 role.name = role_name
 
-        device_type = (
-            SimpleNamespace(model=device_type_model)
-            if device_type_model is not None
-            else None
-        )
+        if device_type_model is None and device_type_id is None:
+            device_type = None
+        else:
+            device_type = SimpleNamespace()
+            if device_type_model is not None:
+                device_type.model = device_type_model
+            if device_type_id is not None:
+                device_type.id = device_type_id
 
         return SimpleNamespace(
             id=device_id,
@@ -130,6 +144,7 @@ def make_device():
             custom_fields={} if custom_fields is None else custom_fields,
             cluster=cluster,
             position=position,
+            parent_device=parent_device,
         )
 
     return _make_device
@@ -259,8 +274,9 @@ class FakeNetBoxEndpoint:
     """Recording stand-in for a pynetbox API endpoint used by the generators.
 
     Mirrors :class:`FakeDtlEndpoint` but for the read-only shape the Tier 5
-    generators (#253) touch: ``all()`` and ``filter(**kwargs)``. Behaviour is
-    configured at construction and every call is recorded for assertions:
+    generators (#253) touch: ``all()``, ``filter(**kwargs)`` and ``get(key)``.
+    Behaviour is configured at construction and every call is recorded for
+    assertions:
 
         all_result: records ``all()`` returns (default empty).
         filter_lookup: callable mapping the ``filter(**kwargs)`` kwargs dict to
@@ -269,17 +285,35 @@ class FakeNetBoxEndpoint:
             ``extras.config_contexts.filter(clusters=...)`` seams.
         filter_error: when set, ``filter(...)`` raises it -- drives the
             defensive ``except`` in ``_get_cluster_segment_config_context``.
+        get_lookup: callable mapping the ``get(key)`` key to the record that
+            call returns (default: always ``None``, NetBox's answer for an
+            unknown id). Used for the ``dcim.device_types.get(id)`` seam.
+        get_error: when set, ``get(...)`` raises it -- drives the ``except`` in
+            ``_get_device_type_bay_offsets``.
         all_calls: number of ``all()`` calls.
         filter_calls: list of the keyword dicts passed to ``filter(...)`` (assert
             the generator queried the expected ``device_id`` / ``clusters``).
+        get_calls: list of the keys passed to ``get(...)`` (assert which device
+            types were fetched, and that the cache kept it to one fetch each).
     """
 
-    def __init__(self, *, all_result=None, filter_lookup=None, filter_error=None):
+    def __init__(
+        self,
+        *,
+        all_result=None,
+        filter_lookup=None,
+        filter_error=None,
+        get_lookup=None,
+        get_error=None,
+    ):
         self._all_result = [] if all_result is None else list(all_result)
         self._filter_lookup = filter_lookup
         self.filter_error = filter_error
+        self._get_lookup = get_lookup
+        self.get_error = get_error
         self.all_calls = 0
         self.filter_calls = []
+        self.get_calls = []
 
     def all(self):
         self.all_calls += 1
@@ -293,6 +327,14 @@ class FakeNetBoxEndpoint:
             return []
         return list(self._filter_lookup(kwargs))
 
+    def get(self, key):
+        self.get_calls.append(key)
+        if self.get_error is not None:
+            raise self.get_error
+        if self._get_lookup is None:
+            return None
+        return self._get_lookup(key)
+
 
 @pytest.fixture
 def make_netbox_api():
@@ -304,10 +346,14 @@ def make_netbox_api():
     ``monkeypatch.setattr(main, "create_netbox_api", lambda: fake_api)``.
 
     ``make_netbox_api(...)`` returns a :class:`types.SimpleNamespace` exposing
-    exactly the three endpoints the generators read, each a
+    exactly the four endpoints the generators read, each a
     :class:`FakeNetBoxEndpoint` recording its calls:
 
         dcim.devices.all(): returns ``devices``.
+        dcim.device_types.get(id): returns ``device_types_by_id.get(id)``
+            (``None`` for an unknown id), or raises ``device_types_error`` when
+            that is set. A device type record is a
+            ``SimpleNamespace(custom_fields={...})``.
         dcim.interfaces.filter(device_id=...): returns
             ``interfaces_by_device.get(device_id, [])``.
         extras.config_contexts.filter(clusters=...): returns
@@ -317,11 +363,13 @@ def make_netbox_api():
     Seed the endpoints with the ``make_device`` / ``make_interface`` /
     ``make_cluster`` / ``make_config_context`` bags (whose attributes match what
     each generator reads: ``device.cluster`` / ``device.position`` /
-    ``device.custom_fields`` / ``device.device_type.model``, ``interface.cable``
+    ``device.custom_fields`` / ``device.device_type.model`` /
+    ``device.device_type.id`` / ``device.parent_device``, ``interface.cable``
     / ``interface.connected_endpoints`` with ``endpoint.device`` /
     ``endpoint.name``, and ``ctx.name`` / ``ctx.data``). Reach into the returned
-    object (e.g. ``fake_api.dcim.interfaces.filter_calls``) to assert which
-    devices were queried. Shared with the autoconf / validation and later
+    object (e.g. ``fake_api.dcim.interfaces.filter_calls`` or
+    ``fake_api.dcim.device_types.get_calls``) to assert which devices and
+    device types were queried. Shared with the autoconf / validation and later
     mock-heavy #232 tiers (Tiers 6-9: #254, #255, #256, #258).
     """
 
@@ -331,12 +379,19 @@ def make_netbox_api():
         interfaces_by_device=None,
         config_contexts_by_cluster=None,
         config_contexts_error=None,
+        device_types_by_id=None,
+        device_types_error=None,
     ):
         interfaces_by_device = interfaces_by_device or {}
         config_contexts_by_cluster = config_contexts_by_cluster or {}
+        device_types_by_id = device_types_by_id or {}
         return SimpleNamespace(
             dcim=SimpleNamespace(
                 devices=FakeNetBoxEndpoint(all_result=devices),
+                device_types=FakeNetBoxEndpoint(
+                    get_lookup=device_types_by_id.get,
+                    get_error=device_types_error,
+                ),
                 interfaces=FakeNetBoxEndpoint(
                     filter_lookup=lambda kw: interfaces_by_device.get(
                         kw.get("device_id"), []
