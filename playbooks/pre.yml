@@ -1,7 +1,0 @@
----
-- name: Run preparations
-  hosts: all
-
-  roles:
-    - ensure-pip
-    - ensure-uv

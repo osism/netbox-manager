@@ -25,10 +25,10 @@ netbox-manager export-archive --image  # Export to netbox-export.img (Linux only
 
 # Linting and type checking
 flake8  # Uses .flake8 config (max line length: 200)
-uv run --group typecheck mypy --ignore-missing-imports .  # Type checking (excludes doc/)
+tox -e mypy  # Type checking from the locked typecheck group (excludes doc/)
 
 # Unit tests
-uv run pytest  # Run all unit tests
+tox -e test  # Run all unit tests (tox installs tox-uv itself; envs install from uv.lock)
 
 # After editing dependencies in pyproject.toml
 uv lock  # commit uv.lock together with pyproject.toml
@@ -203,5 +203,5 @@ Follows NetBox community device type library standards with manufacturer, model,
 - Python 3.8+ required
 - Uses setuptools with git-based versioning
 - Entry point: `netbox-manager` command
-- Unit tests live under `tests/unit/` and are run via `pytest tests/unit`. Coverage rollout is tracked in #232.
+- Unit tests live under `tests/unit/` and are run via `tox -e test`. Coverage rollout is tracked in #232.
 - Gilt pulls example files from osism/testbed repository

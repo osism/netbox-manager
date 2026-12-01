@@ -338,27 +338,30 @@ The example implements a typical leaf-spine architecture:
 Dependencies are declared as ranges in `pyproject.toml`; the exact versions
 used for development and CI are locked in `uv.lock`, managed with
 [uv](https://docs.astral.sh/uv/). netbox-manager requires Python 3.12 or
-newer; the Zuul jobs run on Python 3.13 (unit tests) and 3.12 (E2E). Unit
-tests live under `tests/unit/`. To run them locally:
+newer; the Zuul jobs run on Python 3.13 (unit tests) and 3.12 (E2E).
+
+Tests and type checks run through [tox](https://tox.wiki/), locally exactly
+as in CI:
 
 ```
-$ uv sync
-$ uv run pytest
+$ tox -e test    # unit tests under tests/unit/
+$ tox -e mypy    # type checking
 ```
 
-`uv sync` creates `.venv` with the project, its dependencies and the `dev`
-group. To type-check with the locked mypy and stubs:
+tox installs its uv plugin (tox-uv) by itself on first use, so plain tox 4
+is all you need. Each environment installs the project from `uv.lock` with
+its dependency group (`dev` for the tests, `typecheck` for mypy) and fails
+before running anything when the lock does not match `pyproject.toml`.
+Arguments after `--` go to pytest or mypy, e.g. `tox -e test -- -k export`.
 
-```
-$ uv run --group typecheck mypy --ignore-missing-imports .
-```
+For an interactive development environment, `uv sync` creates `.venv` with
+the project, its dependencies and the `dev` group.
 
 After changing dependencies in `pyproject.toml`, run `uv lock` and commit
-`uv.lock` with the change; CI installs with `uv sync --locked`, which fails
-when the lock does not match `pyproject.toml`.
+`uv.lock` with the change.
 
-The unit-test suite is executed in CI via the `netbox-manager-unit-tests`
-Zuul job. Coverage rollout is tracked in
+The `netbox-manager-unit-tests` and `netbox-manager-mypy` Zuul jobs run
+`tox -e test` and `tox -e mypy`. Coverage rollout is tracked in
 [issue #232](https://github.com/osism/netbox-manager/issues/232).
 
 ### End-to-end tests
