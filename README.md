@@ -128,6 +128,99 @@ The association only decides whether the `uri` task runs. It does not make
 `iface` available: the task that registers it must be selected by the filters
 as well.
 
+### Loopback Address Generation
+
+`netbox-manager autoconf` generates a Loopback0 address for each eligible
+device that has a cluster. It reads the addressing from the config context
+named after the cluster: `_segment_loopback_network_ipv4`,
+`_segment_loopback_network_ipv6`, `_segment_loopback_offset_ipv4` (default 0)
+and `_segment_loopback_network_multiplicator` (default 2).
+
+The host number of the IPv4 loopback address is:
+
+```
+byte_4 = position * multiplicator - 1 + _segment_loopback_offset_ipv4 + device_offset
+```
+
+`position` is the device's own rack position, or the rack position of its
+chassis when the device is installed in a device bay. NetBox gives a device in
+a bay no rack position of its own. `device_offset` is resolved per device, and
+the first rule that matches wins:
+
+1. The integer custom field `loopback_device_offset` on the device. It applies
+   to every device, rack-mounted or installed in a bay.
+2. For a device in a bay: the entry for its bay name in the JSON custom field
+   `loopback_bay_offsets` on the device type of the chassis. The value is an
+   object that maps a bay name to an offset, for example
+   `{"node-1": 0, "node-2": 2}`.
+3. For a device in a bay: the trailing number of the bay name minus 1, so
+   `node-1` gives 0 and `node-2` gives 1.
+4. For a rack-mounted device: 0.
+
+For example, the chassis `hou3017` sits at rack position 17, and `mgr3017` is
+installed in its bay `node-1`:
+
+```yaml
+- device_bay:
+    device: hou3017
+    name: node-1
+    installed_device: mgr3017
+    description: node-1
+```
+
+With the segment network `10.10.128.0/24`, no segment offset and the default
+multiplicator, `mgr3017` gets `17 * 2 - 1 + 0 + 0 = 33`, so `10.10.128.33/32`.
+The device in bay `node-2` gets `10.10.128.34/32`. A chassis with two bays in
+one rack unit uses exactly the two addresses of that unit.
+
+NetBox does not know the two custom fields until a resource file defines them.
+A `device_type` task sets the mapping for a chassis model:
+
+```yaml
+- custom_field:
+    name: loopback_device_offset
+    type: integer
+    label: Loopback device offset
+    required: false
+    object_types:
+      - dcim.device
+
+- custom_field:
+    name: loopback_bay_offsets
+    type: json
+    label: Loopback bay offsets
+    required: false
+    object_types:
+      - dcim.devicetype
+
+- device_type:
+    manufacturer: Other
+    model: Baremetal-Housing
+    slug: baremetal-housing
+    custom_fields:
+      loopback_bay_offsets:
+        node-1: 0
+        node-2: 2
+```
+
+The `device_type` task needs the `slug` of the imported device type, because
+the `netbox.netbox.netbox_device_type` module matches an existing device type
+by its slug.
+
+A device in a bay gets an address only when it has its own cluster and its own
+role makes it eligible for a Loopback0 interface, as a node role does; it
+inherits neither from the chassis. When a bay name has no trailing number, or
+its trailing number is 0 (`node-0`), the device in that bay gets no address until
+`loopback_device_offset` is set on the device or `loopback_bay_offsets` on the
+device type of the chassis, and `autoconf` logs a warning for it.
+
+A deployment that sets neither custom field keeps the addresses of its
+rack-mounted devices. Eligible devices in bays, which got no address so far,
+get `ip_address` tasks on the next `autoconf` run. A device in a bay that already
+carries a hand-written Loopback0 address different from the computed one ends
+up with both: remove the hand-written address, or set `loopback_device_offset`
+so that the computed address matches it.
+
 ## Variables
 
 netbox-manager supports both local and global variables for flexible configuration management.
