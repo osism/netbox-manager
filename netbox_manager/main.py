@@ -1500,10 +1500,19 @@ def _get_device_type_bay_offsets(
         )
         bay_offsets = _BAY_OFFSETS_LOOKUP_FAILED
     else:
-        custom_fields = getattr(device_type, "custom_fields", None)
-        bay_offsets = (
-            custom_fields.get("loopback_bay_offsets") if custom_fields else None
-        )
+        if device_type is None:
+            # pynetbox returns None instead of raising on a 404. The id comes
+            # from the chassis record, so a missing device type is a failed
+            # lookup, not a device type without a mapping.
+            logger.error(
+                f"Error retrieving loopback_bay_offsets of device type id {device_type_id}: NetBox returned no device type with this id"
+            )
+            bay_offsets = _BAY_OFFSETS_LOOKUP_FAILED
+        else:
+            custom_fields = getattr(device_type, "custom_fields", None)
+            bay_offsets = (
+                custom_fields.get("loopback_bay_offsets") if custom_fields else None
+            )
 
     cache[device_type_id] = bay_offsets
     return bay_offsets
