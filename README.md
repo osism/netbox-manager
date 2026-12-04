@@ -152,7 +152,7 @@ the first rule that matches wins:
 2. For a device in a bay: the entry for its bay name in the JSON custom field
    `loopback_bay_offsets` on the device type of the chassis. The value is an
    object that maps a bay name to an offset, for example
-   `{"node-1": 0, "node-2": 2}`.
+   `{"sled-a": 0, "sled-b": 1}`.
 3. For a device in a bay: the trailing number of the bay name minus 1, so
    `node-1` gives 0 and `node-2` gives 1.
 4. For a rack-mounted device: 0.
@@ -173,8 +173,16 @@ multiplicator, `mgr3017` gets `17 * 2 - 1 + 0 + 0 = 33`, so `10.10.128.33/32`.
 The device in bay `node-2` gets `10.10.128.34/32`. A chassis with two bays in
 one rack unit uses exactly the two addresses of that unit.
 
+Each rack unit owns `multiplicator` addresses, so a chassis that is `h` units
+high owns the offsets `0` to `h * multiplicator - 1`. A larger offset reaches
+into the next rack unit and collides with the address of a device there. With
+the default multiplicator, a 1U chassis such as `Baremetal-Housing` has the
+offsets 0 and 1.
+
 NetBox does not know the two custom fields until a resource file defines them.
-A `device_type` task sets the mapping for a chassis model:
+A chassis whose bay names have no trailing number, such as `sled-a` and
+`sled-b`, needs the mapping. A `device_type` task sets it for the chassis
+model:
 
 ```yaml
 - custom_field:
@@ -199,8 +207,8 @@ A `device_type` task sets the mapping for a chassis model:
     slug: baremetal-housing
     custom_fields:
       loopback_bay_offsets:
-        node-1: 0
-        node-2: 2
+        sled-a: 0
+        sled-b: 1
 ```
 
 The `device_type` task needs the `slug` of the imported device type, because
