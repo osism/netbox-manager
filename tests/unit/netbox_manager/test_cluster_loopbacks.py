@@ -191,12 +191,21 @@ class TestGetDeviceTypeBayOffsets:
 
         assert main._get_device_type_bay_offsets(fake_api, 5, {}) is None
 
-    def test_unknown_device_type_returns_none(self, make_netbox_api):
-        # dcim.device_types.get returns None for an id NetBox does not know.
+    def test_unknown_device_type_returns_sentinel_and_logs_error(
+        self, make_netbox_api, caplog
+    ):
+        # dcim.device_types.get returns None for an id NetBox does not know
+        # (pynetbox turns the 404 into None). The id comes from the chassis
+        # record, so this is a failed lookup, not an empty mapping.
         fake_api = make_netbox_api()
+        cache = {}
 
-        assert main._get_device_type_bay_offsets(fake_api, 5, {}) is None
+        result = main._get_device_type_bay_offsets(fake_api, 5, cache)
+
+        assert result is main._BAY_OFFSETS_LOOKUP_FAILED
+        assert cache[5] is main._BAY_OFFSETS_LOOKUP_FAILED
         assert fake_api.dcim.device_types.get_calls == [5]
+        assert _logged(caplog, "ERROR", "device type id 5", "no device type")
 
     def test_request_error_returns_sentinel_and_logs_error(
         self, make_netbox_api, make_request_error, caplog
@@ -403,6 +412,21 @@ class TestResolveLoopbackPlacement:
         chassis = self._chassis(make_device)
         device = self._bay_device(make_device, "node-1")
         fake_api = self._api(make_netbox_api, device_types_error=make_request_error())
+
+        assert (
+            main._resolve_loopback_placement(fake_api, device, {100: chassis}, {})
+            is None
+        )
+        assert _logged(caplog, "WARNING", "mgr3017", "could not be read")
+
+    def test_unknown_device_type_skips_device(
+        self, make_device, make_netbox_api, caplog
+    ):
+        # NetBox returns no device type for the chassis's id. The bay name
+        # would give offset 0; the device is skipped instead.
+        chassis = self._chassis(make_device)
+        device = self._bay_device(make_device, "node-1")
+        fake_api = make_netbox_api()
 
         assert (
             main._resolve_loopback_placement(fake_api, device, {100: chassis}, {})
