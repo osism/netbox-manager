@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.20261204.0] - 2026-12-04
+
+### Added
+- Generate Loopback0 addresses for devices installed in a chassis bay, derived from the chassis' rack position with configurable per-device and per-bay offsets, and document the new behavior (osism/netbox-manager#334, contributed by Christian Berendt (@berendt))
+
+### Changed
+- Patch dynaconf settings in tests with monkeypatch.setitem instead of setattr to stay compatible with pytest 9.2.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- Manage dependencies with uv and uv.lock, declare them as ranges in pyproject.toml, and raise the minimum Python version to 3.12 (osism/netbox-manager#331)
+- Run unit tests and mypy through tox, installing from the locked uv.lock, and use the shared uv Renovate preset for lockfile updates (osism/netbox-manager#332)
+
+### Fixed
+- Stop tox from writing a `.venv` redirect file, which caused `uv sync` to silently install into the wrong environment (osism/netbox-manager#333)
+- Require tox-uv 1.23.2 or newer so a stale `uv.lock` is caught before tests run instead of going unnoticed (osism/netbox-manager#335)
+
+### Removed
+- Remove unused runtime dependencies setuptools, sushy and yamale (osism/netbox-manager#331)
+
+### Dependencies
+- setuptools 84.1.0 → 84.2.1 (osism/netbox-manager#318)
+- gitpython 3.2.0 → 3.2.1 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- pyyaml 6.0.3 → 6.0.4 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- loguru 0.7.3 → 0.8.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- pynetbox 7.8.0 → 7.9.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- sushy 5.13.0 → 5.14.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- typer 0.27.3 → 0.29.2 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- pytest 9.1.1 → 9.2.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+- pytest-mock 3.16.0 → 3.17.0 (osism/netbox-manager#329, contributed by Christian Berendt (@berendt))
+
 ## [v0.20261111.0] - 2026-11-11
 
 ### Added
