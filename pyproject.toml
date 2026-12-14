@@ -34,7 +34,7 @@ dependencies = [
     "PyYAML>=6.0.4",
     # ansible-core minor releases carry breaking changes; move the cap
     # deliberately, together with the OSISM runtime pin.
-    "ansible-core>=2.19.11,<2.20",
+    "ansible-core>=2.22.1,<2.23",
     "ansible-runner>=2.4.3",
     "dynaconf>=3.3.5",
     "loguru>=0.8.0",
