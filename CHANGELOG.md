@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.20261204.0] - 2026-12-04
+
+### Changed
+- Switch dependency management from pipenv to uv, declaring dependencies as ranges in pyproject.toml and pinning exact versions in uv.lock; the minimum supported Python version is raised to 3.12 (osism/netbox-manager#331)
+- Run unit tests and mypy through tox instead of directly from Zuul playbooks, so the same commands can be run locally as in CI (osism/netbox-manager#332)
+- Use the shared uv Renovate preset instead of inline lockfile update rules (osism/netbox-manager#332)
+
+### Fixed
+- Patch dynaconf settings in unit tests with `monkeypatch.setitem` instead of `setattr` so pytest 9.2.0 no longer drops overridden settings keys for the rest of the test session (osism/netbox-manager#329)
+- Stop tox from writing a .venv redirect file that caused uv sync to install into the wrong environment (osism/netbox-manager#333)
+- Generate loopback addresses for devices installed in a chassis device bay, deriving the rack position from the chassis (osism/netbox-manager#334)
+
+### Removed
+- Remove unused setuptools, sushy, and yamale runtime dependencies (osism/netbox-manager#331)
+
+### Dependencies
+- gitpython 3.2.0 → 3.2.1 (osism/netbox-manager#329)
+- pyyaml 6.0.3 → 6.0.4 (osism/netbox-manager#329)
+- loguru 0.7.3 → 0.8.0 (osism/netbox-manager#329)
+- pynetbox 7.8.0 → 7.9.0 (osism/netbox-manager#329)
+- setuptools 84.1.0 → 84.2.1 (osism/netbox-manager#318, osism/netbox-manager#329)
+- sushy 5.13.0 → 5.14.0 (osism/netbox-manager#329)
+- typer 0.27.3 → 0.29.2 (osism/netbox-manager#329)
+- pytest 9.1.1 → 9.2.0 (osism/netbox-manager#329)
+- pytest-mock 3.16.0 → 3.17.0 (osism/netbox-manager#329)
+- tox-uv >=1 → >=1.23.2 (osism/netbox-manager#335)
+
 ## [v0.20261111.0] - 2026-11-11
 
 ### Added
