@@ -8,6 +8,7 @@ from itertools import groupby
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -1282,6 +1283,12 @@ def import_archive(
             with tarfile.open(input_file, "r:gz") as tar:
                 _safe_extractall(tar, temp_dir)
 
+            # Removed before the first sync and written after the last one, so the
+            # file never names a commit the files at the destination do not come from
+            commit_info = os.path.join(destination, "COMMIT_INFO.txt")
+            if os.path.lexists(commit_info):
+                os.remove(commit_info)
+
             # Process each extracted directory
             for item in os.listdir(temp_dir):
                 source_path = os.path.join(temp_dir, item)
@@ -1311,6 +1318,15 @@ def import_archive(
                     raise typer.Exit(1)
 
                 logger.info(f"Successfully synced {item}")
+
+            extracted_commit_info = os.path.join(temp_dir, "COMMIT_INFO.txt")
+            if os.path.isfile(extracted_commit_info):
+                os.makedirs(destination, exist_ok=True)
+                # Not copy or copy2: they keep the mode, which is 0600 in the archive
+                shutil.copyfile(extracted_commit_info, commit_info)
+                logger.info(f"Wrote {commit_info}")
+            else:
+                logger.warning("Archive has no COMMIT_INFO.txt")
 
             logger.info("Import completed successfully")
 
