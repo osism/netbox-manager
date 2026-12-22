@@ -3,7 +3,7 @@
 """Unit tests for ``export_archive`` (issue #256, Tier 8 of #232).
 
 ``export_archive`` (``netbox_manager.main``) bundles the configured
-devicetype / moduletype / resource directories into ``netbox-export.tar.gz``,
+devicetype / moduletype / resource / vars directories into ``netbox-export.tar.gz``,
 optionally embedding a ``COMMIT_INFO.txt`` from ``git.Repo(".")`` and,
 on Linux with ``--image``, wrapping the tarball in an ext4 image via
 ``mkfs.ext4`` / ``e2cp``. These tests cover its branches -- the empty-directory
@@ -42,12 +42,16 @@ SETTINGS_DIRS = {
     "DEVICETYPE_LIBRARY": "devicetypes",
     "MODULETYPE_LIBRARY": "moduletypes",
     "RESOURCES": "resources",
+    "VARS": "vars",
 }
+
+# Marks a setting that is missing, as opposed to one that is set to None.
+ABSENT = object()
 
 
 @pytest.fixture(autouse=True)
 def _reset_export_dirs(monkeypatch):
-    """Force the three library/resource settings to ``None`` as the baseline.
+    """Force the four directory settings to ``None`` as the baseline.
 
     A developer environment exporting ``NETBOX_MANAGER_DEVICETYPE_LIBRARY`` (etc.)
     would otherwise leak real paths into ``os.path.exists`` gates. Tests that
@@ -75,6 +79,23 @@ def make_library_dirs(tmp_path, monkeypatch, present):
         monkeypatch.setitem(main.settings, attr, str(directory))
         created[attr] = directory
     return created
+
+
+def link_setting_to_directory(tmp_path, monkeypatch, setting):
+    """Point ``setting`` at a symbolic link to a directory with another name."""
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "model.yml").write_text("marker\n")
+    link = tmp_path / SETTINGS_DIRS[setting]
+    link.symlink_to(target, target_is_directory=True)
+    monkeypatch.setitem(main.settings, setting, str(link))
+
+
+def export_members(tmp_path):
+    """Run an export in ``tmp_path`` and return the members of its archive."""
+    main.export_archive(image=False, image_size=100)
+    with tarfile.open(tmp_path / "netbox-export.tar.gz", "r:gz") as tar:
+        return tar.getmembers()
 
 
 @pytest.fixture
@@ -202,8 +223,142 @@ class TestTarContents:
             "devicetypes",
             "resources",
         }
-        # arcname=os.path.basename(directory) is applied recursively.
+        # The arcname of the directory is applied recursively.
         assert "devicetypes/model.yml" in names
+
+    def test_vars_directory_is_packed(self, tmp_path, monkeypatch, mock_git):
+        monkeypatch.chdir(tmp_path)
+        make_library_dirs(tmp_path, monkeypatch, {"RESOURCES", "VARS"})
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        assert {"resources/model.yml", "vars/model.yml"} <= names
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [
+            pytest.param("VARS", ABSENT, id="vars-absent"),
+            pytest.param("VARS", None, id="vars-none"),
+            pytest.param("VARS", "", id="vars-empty"),
+            pytest.param("MODULETYPE_LIBRARY", ABSENT, id="moduletypes-absent"),
+        ],
+    )
+    def test_unconfigured_settings_are_skipped(
+        self, tmp_path, monkeypatch, mock_git, setting, value
+    ):
+        monkeypatch.chdir(tmp_path)
+        make_library_dirs(tmp_path, monkeypatch, {"RESOURCES"})
+        if value is ABSENT:
+            # None would not reproduce the AttributeError of a missing key.
+            monkeypatch.delitem(main.settings, setting, raising=False)
+        else:
+            monkeypatch.setitem(main.settings, setting, value)
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        assert names == {"COMMIT_INFO.txt", "resources", "resources/model.yml"}
+
+    def test_empty_vars_directory_is_packed(self, tmp_path, monkeypatch, mock_git):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "vars").mkdir()
+        # The only directory that is set, which is enough for an export.
+        monkeypatch.setitem(main.settings, "VARS", str(tmp_path / "vars"))
+
+        members = {member.name: member for member in export_members(tmp_path)}
+
+        assert set(members) == {"COMMIT_INFO.txt", "vars"}
+        assert members["vars"].isdir()
+
+    def test_trailing_slash_keeps_directory_name(self, tmp_path, monkeypatch, mock_git):
+        monkeypatch.chdir(tmp_path)
+        created = make_library_dirs(tmp_path, monkeypatch, {"RESOURCES", "VARS"})
+        for setting, directory in created.items():
+            monkeypatch.setitem(main.settings, setting, f"{directory}/")
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        assert {"resources/model.yml", "vars/model.yml"} <= names
+        assert "model.yml" not in names
+
+    def test_symlinked_vars_directory_is_packed_as_directory(
+        self, tmp_path, monkeypatch, mock_git
+    ):
+        monkeypatch.chdir(tmp_path)
+        link_setting_to_directory(tmp_path, monkeypatch, "VARS")
+
+        members = {member.name: member for member in export_members(tmp_path)}
+
+        # The name of the link counts, not the name of its target.
+        assert set(members) == {"COMMIT_INFO.txt", "vars", "vars/model.yml"}
+        assert members["vars"].isdir()
+
+    def test_symlinked_resources_directory_is_packed_as_directory(
+        self, tmp_path, monkeypatch, mock_git
+    ):
+        monkeypatch.chdir(tmp_path)
+        link_setting_to_directory(tmp_path, monkeypatch, "RESOURCES")
+
+        members = {member.name: member for member in export_members(tmp_path)}
+
+        assert set(members) == {"COMMIT_INFO.txt", "resources", "resources/model.yml"}
+        assert members["resources"].isdir()
+
+    def test_vars_inside_resources_is_packed_at_top_level(
+        self, tmp_path, monkeypatch, mock_git
+    ):
+        monkeypatch.chdir(tmp_path)
+        created = make_library_dirs(tmp_path, monkeypatch, {"RESOURCES"})
+        directory = created["RESOURCES"] / "vars"
+        directory.mkdir()
+        (directory / "model.yml").write_text("marker\n")
+        monkeypatch.setitem(main.settings, "VARS", str(directory))
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        assert "vars/model.yml" in names
+
+    def test_vars_name_collision_exits(self, tmp_path, monkeypatch, mock_git):
+        monkeypatch.chdir(tmp_path)
+        make_library_dirs(tmp_path, monkeypatch, {"RESOURCES"})
+        directory = tmp_path / "other" / "resources"
+        directory.mkdir(parents=True)
+        monkeypatch.setitem(main.settings, "VARS", str(directory))
+
+        with pytest.raises(typer.Exit) as exc_info:
+            main.export_archive(image=False, image_size=100)
+
+        assert exc_info.value.exit_code == 1
+        assert not (tmp_path / "netbox-export.tar.gz").exists()
+        assert mock_git.repo_calls == []
+
+    def test_vars_naming_an_exported_directory_is_packed(
+        self, tmp_path, monkeypatch, mock_git
+    ):
+        monkeypatch.chdir(tmp_path)
+        created = make_library_dirs(tmp_path, monkeypatch, {"RESOURCES"})
+        # The same directory, so nothing merges that was separate before.
+        monkeypatch.setitem(main.settings, "VARS", str(created["RESOURCES"]))
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        assert "resources/model.yml" in names
+
+    def test_libraries_sharing_a_name_are_packed(self, tmp_path, monkeypatch, mock_git):
+        monkeypatch.chdir(tmp_path)
+        make_library_dirs(tmp_path, monkeypatch, {"VARS"})
+        for setting, marker in (
+            ("DEVICETYPE_LIBRARY", "device.yml"),
+            ("MODULETYPE_LIBRARY", "module.yml"),
+        ):
+            directory = tmp_path / setting / "library"
+            directory.mkdir(parents=True)
+            (directory / marker).write_text("marker\n")
+            monkeypatch.setitem(main.settings, setting, str(directory))
+
+        names = {member.name for member in export_members(tmp_path)}
+
+        # Only VARS must not share its name with another directory.
+        assert {"library/device.yml", "library/module.yml"} <= names
 
 
 class TestImageOption:

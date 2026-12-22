@@ -1064,7 +1064,7 @@ def run_command(
 
 @app.command(
     name="export-archive",
-    help="Export devicetypes, moduletypes, and resources to netbox-export.tar.gz",
+    help="Export devicetypes, moduletypes, resources, and variables to netbox-export.tar.gz",
 )
 def export_archive(
     image: bool = typer.Option(
@@ -1079,17 +1079,28 @@ def export_archive(
         help="Size of the ext4 image in MB (default: 100)",
     ),
 ) -> None:
-    """Export devicetypes, moduletypes, and resources to netbox-export.tar.gz."""
+    """Export devicetypes, moduletypes, resources, and variables to netbox-export.tar.gz."""
     # Initialize logger
     init_logger()
 
-    directories = []
-    if settings.DEVICETYPE_LIBRARY and os.path.exists(settings.DEVICETYPE_LIBRARY):
-        directories.append(settings.DEVICETYPE_LIBRARY)
-    if settings.MODULETYPE_LIBRARY and os.path.exists(settings.MODULETYPE_LIBRARY):
-        directories.append(settings.MODULETYPE_LIBRARY)
-    if settings.RESOURCES and os.path.exists(settings.RESOURCES):
-        directories.append(settings.RESOURCES)
+    directories: List[Tuple[str, str]] = []
+    for setting in ("DEVICETYPE_LIBRARY", "MODULETYPE_LIBRARY", "RESOURCES", "VARS"):
+        directory = getattr(settings, setting, None)
+        if not directory or not os.path.exists(directory):
+            continue
+
+        name = os.path.basename(os.path.abspath(directory))
+        source = os.path.realpath(directory)
+        # Merged into another directory, variable files would run as resource files
+        if setting == "VARS" and any(
+            name == other_name and source != other_source
+            for other_name, other_source in directories
+        ):
+            logger.error(
+                f"VARS directory {directory} has the same name as another exported directory"
+            )
+            raise typer.Exit(1)
+        directories.append((name, source))
 
     if not directories:
         logger.error("No directories found to export")
@@ -1130,9 +1141,9 @@ def export_archive(
                 logger.info("Adding COMMIT_INFO.txt to archive")
                 tar.add(commit_info_file, arcname="COMMIT_INFO.txt")
 
-            for directory in directories:
-                logger.info(f"Adding {directory} to archive")
-                tar.add(directory, arcname=os.path.basename(directory))
+            for name, source in directories:
+                logger.info(f"Adding {source} to archive as {name}")
+                tar.add(source, arcname=name)
 
         # Clean up temporary commit info file
         if commit_info_file and os.path.exists(commit_info_file):
