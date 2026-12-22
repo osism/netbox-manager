@@ -59,6 +59,13 @@
         state: started
         enabled: true
 
+    # `netbox-manager import-archive` calls it.
+    - name: Install rsync
+      become: true
+      ansible.builtin.package:
+        name: rsync
+        state: present
+
     - name: Install kubectl
       become: true
       ansible.builtin.get_url:
