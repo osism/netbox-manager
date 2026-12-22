@@ -2,10 +2,11 @@
 
 These fixtures describe the objects, counts, and relations that
 ``netbox-manager run`` must create when applied against the bundled
-``example/`` data. They are consumed by :mod:`verify.py` (phase 3a).
+``example/`` data plus the fixtures in ``tests/e2e/``. They are consumed
+by :mod:`verify.py` (phase 3a).
 
-The values are derived from ``example/`` and confirmed against a
-known-good baseline run (see ``tests/e2e/README.md`` for how to
+All values but ``TENANT_DESCRIPTION`` are derived from ``example/`` and
+confirmed against a known-good baseline run (see ``tests/e2e/README.md`` for how to
 re-pin them when ``example/`` changes).
 """
 
@@ -48,6 +49,10 @@ DEVICE_NAMES: list[str] = [
 TENANT_SLUG = "testbed"
 SITE_SLUG = "discworld"
 LOCATION_SLUG = "ankh-morpork"
+
+# Set by tests/e2e/resources/900-global-vars.yml from the global variable in
+# tests/e2e/vars/000-global.yml.
+TENANT_DESCRIPTION = "Set from tests/e2e/vars"
 
 # The single VLAN.
 VLAN_VID = 100

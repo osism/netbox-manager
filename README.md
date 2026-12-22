@@ -468,16 +468,16 @@ The `netbox-manager-unit-tests` and `netbox-manager-mypy` Zuul jobs run
 ### End-to-end tests
 
 A real end-to-end test deploys NetBox on a local
-[kind](https://kind.sigs.k8s.io/) cluster, applies the bundled
-`example/` data with `netbox-manager run`, and verifies the result via
-the NetBox REST API:
+[kind](https://kind.sigs.k8s.io/) cluster, exports and imports the bundled
+`example/` data, applies the imported files with `netbox-manager run`, and
+verifies the result via the NetBox REST API:
 
 ```
 $ make e2e
 ```
 
-It requires `kind`, `kubectl`, `helm`, and a running Docker (or Podman)
-daemon. See [`tests/e2e/README.md`](tests/e2e/README.md) for
+It requires `kind`, `kubectl`, `helm`, `rsync`, and a running Docker (or
+Podman) daemon. See [`tests/e2e/README.md`](tests/e2e/README.md) for
 prerequisites and usage. The test runs in CI via the
 `netbox-manager-e2e` Zuul job, both in the PR `check` gate and nightly
 in the `periodic-daily` pipeline.
