@@ -3,5 +3,17 @@
     "github>osism/renovate-config",
     "github>osism/renovate-config:docker",
     "github>osism/renovate-config:uv"
+  ],
+  "packageRules": [
+    {
+      "description": "The ansible-galaxy manager passes the whole URL of a Git collection to the github-tags datasource, which expects owner/repo and otherwise finds no releases",
+      "matchManagers": [
+        "ansible-galaxy"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "overridePackageName": "{{{replace '^https://github\\.com/' '' packageName}}}"
+    }
   ]
 }
