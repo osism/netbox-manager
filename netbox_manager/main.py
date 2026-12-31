@@ -8,6 +8,7 @@ from itertools import groupby
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -1064,7 +1065,7 @@ def run_command(
 
 @app.command(
     name="export-archive",
-    help="Export devicetypes, moduletypes, and resources to netbox-export.tar.gz",
+    help="Export devicetypes, moduletypes, resources, and variables to netbox-export.tar.gz",
 )
 def export_archive(
     image: bool = typer.Option(
@@ -1079,17 +1080,28 @@ def export_archive(
         help="Size of the ext4 image in MB (default: 100)",
     ),
 ) -> None:
-    """Export devicetypes, moduletypes, and resources to netbox-export.tar.gz."""
+    """Export devicetypes, moduletypes, resources, and variables to netbox-export.tar.gz."""
     # Initialize logger
     init_logger()
 
-    directories = []
-    if settings.DEVICETYPE_LIBRARY and os.path.exists(settings.DEVICETYPE_LIBRARY):
-        directories.append(settings.DEVICETYPE_LIBRARY)
-    if settings.MODULETYPE_LIBRARY and os.path.exists(settings.MODULETYPE_LIBRARY):
-        directories.append(settings.MODULETYPE_LIBRARY)
-    if settings.RESOURCES and os.path.exists(settings.RESOURCES):
-        directories.append(settings.RESOURCES)
+    directories: List[Tuple[str, str]] = []
+    for setting in ("DEVICETYPE_LIBRARY", "MODULETYPE_LIBRARY", "RESOURCES", "VARS"):
+        directory = getattr(settings, setting, None)
+        if not directory or not os.path.exists(directory):
+            continue
+
+        name = os.path.basename(os.path.abspath(directory))
+        source = os.path.realpath(directory)
+        # Merged into another directory, variable files would run as resource files
+        if setting == "VARS" and any(
+            name == other_name and source != other_source
+            for other_name, other_source in directories
+        ):
+            logger.error(
+                f"VARS directory {directory} has the same name as another exported directory"
+            )
+            raise typer.Exit(1)
+        directories.append((name, source))
 
     if not directories:
         logger.error("No directories found to export")
@@ -1130,9 +1142,9 @@ def export_archive(
                 logger.info("Adding COMMIT_INFO.txt to archive")
                 tar.add(commit_info_file, arcname="COMMIT_INFO.txt")
 
-            for directory in directories:
-                logger.info(f"Adding {directory} to archive")
-                tar.add(directory, arcname=os.path.basename(directory))
+            for name, source in directories:
+                logger.info(f"Adding {source} to archive as {name}")
+                tar.add(source, arcname=name)
 
         # Clean up temporary commit info file
         if commit_info_file and os.path.exists(commit_info_file):
@@ -1271,6 +1283,12 @@ def import_archive(
             with tarfile.open(input_file, "r:gz") as tar:
                 _safe_extractall(tar, temp_dir)
 
+            # Removed before the first sync and written after the last one, so the
+            # file never names a commit the files at the destination do not come from
+            commit_info = os.path.join(destination, "COMMIT_INFO.txt")
+            if os.path.lexists(commit_info):
+                os.remove(commit_info)
+
             # Process each extracted directory
             for item in os.listdir(temp_dir):
                 source_path = os.path.join(temp_dir, item)
@@ -1300,6 +1318,15 @@ def import_archive(
                     raise typer.Exit(1)
 
                 logger.info(f"Successfully synced {item}")
+
+            extracted_commit_info = os.path.join(temp_dir, "COMMIT_INFO.txt")
+            if os.path.isfile(extracted_commit_info):
+                os.makedirs(destination, exist_ok=True)
+                # Not copy or copy2: they keep the mode, which is 0600 in the archive
+                shutil.copyfile(extracted_commit_info, commit_info)
+                logger.info(f"Wrote {commit_info}")
+            else:
+                logger.warning("Archive has no COMMIT_INFO.txt")
 
             logger.info("Import completed successfully")
 

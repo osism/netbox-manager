@@ -3,7 +3,9 @@
 # End-to-end test for netbox-manager (phases 1-3):
 #
 #   1. provision NetBox on a local kind cluster (deploy_netbox.sh)
-#   2. apply the bundled example/ data with `netbox-manager run`
+#   2. export the bundled example/ data plus the fixtures in tests/e2e/,
+#      import the archive and apply the imported files with
+#      `netbox-manager run`
 #   3. assert the resulting API state (verify.py + `netbox-manager validate`)
 #
 # A kind cluster created by this run is always torn down on exit --
@@ -46,6 +48,7 @@ fi
 
 PF_PID=""
 WATCH_PID=""
+WORK_DIR=""
 # Sample the rollout every 10s while NetBox installs. The states that decide
 # whether this run passes are transient: the netbox Deployment's Progressing
 # condition flipping to ProgressDeadlineExceeded (and back, once the pod goes
@@ -135,6 +138,9 @@ cleanup() {
   if [[ -n "${WATCH_PID}" ]]; then
     kill "${WATCH_PID}" 2>/dev/null || true
   fi
+  if [[ -n "${WORK_DIR}" ]]; then
+    rm -rf "${WORK_DIR}" || true
+  fi
   # The summary goes out on success as well: a green run is only evidence
   # about the progress-deadline race if we can see whether it hit it.
   echo ">>> Rollout summary (exit ${rc})"
@@ -192,18 +198,55 @@ if ! kill -0 "${PF_PID}" 2>/dev/null; then
   exit 1
 fi
 
-# --- Phase 2: apply example/ with netbox-manager ---------------------------
+# --- Phase 2: export, import and apply example/ with netbox-manager --------
 export NETBOX_MANAGER_URL="http://127.0.0.1:8080"
 export NETBOX_MANAGER_TOKEN="${NETBOX_TOKEN}"
-export NETBOX_MANAGER_DEVICETYPE_LIBRARY="example/devicetypes"
-export NETBOX_MANAGER_MODULETYPE_LIBRARY="example/moduletypes"
-export NETBOX_MANAGER_RESOURCES="example/resources"
 export NETBOX_MANAGER_IGNORE_SSL_ERRORS=true
+
+# Point the four directory settings at a configuration directory.
+use_config_dir() {
+  export NETBOX_MANAGER_DEVICETYPE_LIBRARY="$1/devicetypes"
+  export NETBOX_MANAGER_MODULETYPE_LIBRARY="$1/moduletypes"
+  export NETBOX_MANAGER_RESOURCES="$1/resources"
+  export NETBOX_MANAGER_VARS="$1/vars"
+}
 
 echo ">>> Installing the netbox.netbox Ansible collection"
 ansible-galaxy collection install -r requirements.yml
 
-echo ">>> Applying example/ with 'netbox-manager run --fail-fast'"
+# example/ is overlaid from osism/testbed, so the fixtures of this test are
+# added to a copy.
+WORK_DIR="$(mktemp -d)"
+cp -R example "${WORK_DIR}/source"
+cp tests/e2e/resources/900-global-vars.yml "${WORK_DIR}/source/resources/"
+mkdir -p "${WORK_DIR}/source/vars"
+cp tests/e2e/vars/000-global.yml "${WORK_DIR}/source/vars/"
+
+# The export reads the commit from the current directory and writes the
+# archive there, so it runs from the repository root.
+echo ">>> Exporting the configuration with 'netbox-manager export-archive'"
+use_config_dir "${WORK_DIR}/source"
+netbox-manager export-archive
+mv netbox-export.tar.gz "${WORK_DIR}/"
+
+echo ">>> Importing it with 'netbox-manager import-archive'"
+netbox-manager import-archive \
+  --input "${WORK_DIR}/netbox-export.tar.gz" \
+  --destination "${WORK_DIR}/imported"
+
+if ! diff -r -x COMMIT_INFO.txt "${WORK_DIR}/source" "${WORK_DIR}/imported"; then
+  echo "error: the imported files differ from the exported ones" >&2
+  exit 1
+fi
+if ! grep -qxF "Commit Hash:   $(git rev-parse HEAD)" "${WORK_DIR}/imported/COMMIT_INFO.txt"; then
+  echo "error: the imported COMMIT_INFO.txt does not name the current commit" >&2
+  exit 1
+fi
+
+# Apply the imported files only: the values pinned in expected.py describe
+# the source, so a file lost on the way fails the run or the verification.
+echo ">>> Applying the imported files with 'netbox-manager run --fail-fast'"
+use_config_dir "${WORK_DIR}/imported"
 netbox-manager run --fail-fast
 
 # --- Phase 3: verify -------------------------------------------------------

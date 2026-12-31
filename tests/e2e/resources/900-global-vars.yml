@@ -1,0 +1,5 @@
+---
+- tenant:
+    name: Testbed
+    slug: testbed
+    description: "{{ e2e_tenant_description }}"

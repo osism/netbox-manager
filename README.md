@@ -306,6 +306,59 @@ environment: production
     rack: "{{ rack }}"        # Uses local override
 ```
 
+## Export and Import
+
+`export-archive` packs a configuration into one file, and `import-archive`
+restores it on another machine, for example one without network access to the
+source repository.
+
+```bash
+# In the root directory of the configuration repository: writes netbox-export.tar.gz
+netbox-manager export-archive
+
+# On the other machine
+netbox-manager import-archive --input netbox-export.tar.gz --destination /opt/configuration/netbox
+```
+
+The values of `--input` and `--destination` above are the defaults. The import
+needs `rsync` and write access to the destination directory.
+
+### What the archive contains
+
+The export packs the directories that `DEVICETYPE_LIBRARY`,
+`MODULETYPE_LIBRARY`, `RESOURCES` and `VARS` name. It skips a setting that is
+not set and a directory that does not exist.
+
+Each directory is packed at the top level of the archive under its own name,
+also when `VARS` lies inside `RESOURCES`. `VARS` must not have the same name as
+another exported directory, otherwise the export stops with an error.
+
+Variable files are packed in plain text, including any secrets in them. Handle
+the archive like the files themselves.
+
+Symbolic links inside a directory stay links. The import rejects an archive with
+a link that is absolute or points outside of it.
+
+### What the import changes
+
+The import mirrors each directory of the archive to the destination. **It deletes
+files that exist only at the destination, variable files included**, and keeps
+no backup. A directory that the archive does not contain stays as it is.
+
+The archive contains no settings. A run at the destination uses the variables
+only when `VARS` in the settings there names the restored directory, for example
+`VARS = "vars"`. Without it, the files are restored but not loaded.
+
+### Which commit was imported
+
+An export that runs in the root directory of a Git repository records the hash
+and the date of the last commit in `COMMIT_INFO.txt`, and the branch if one is
+checked out. The import writes that file to the root of the destination. Changes
+that were not committed are exported as well, but the file does not show them.
+
+The file is missing at the destination when the archive has none, or when the
+last import failed while it copied the files.
+
 ## Example Configuration
 
 The `example/` directory contains a complete example configuration for a testbed setup with multiple network switches and compute nodes. This configuration demonstrates all key features of netbox-manager.
@@ -468,16 +521,16 @@ The `netbox-manager-unit-tests` and `netbox-manager-mypy` Zuul jobs run
 ### End-to-end tests
 
 A real end-to-end test deploys NetBox on a local
-[kind](https://kind.sigs.k8s.io/) cluster, applies the bundled
-`example/` data with `netbox-manager run`, and verifies the result via
-the NetBox REST API:
+[kind](https://kind.sigs.k8s.io/) cluster, exports and imports the bundled
+`example/` data, applies the imported files with `netbox-manager run`, and
+verifies the result via the NetBox REST API:
 
 ```
 $ make e2e
 ```
 
-It requires `kind`, `kubectl`, `helm`, and a running Docker (or Podman)
-daemon. See [`tests/e2e/README.md`](tests/e2e/README.md) for
+It requires `kind`, `kubectl`, `helm`, `rsync`, and a running Docker (or
+Podman) daemon. See [`tests/e2e/README.md`](tests/e2e/README.md) for
 prerequisites and usage. The test runs in CI via the
 `netbox-manager-e2e` Zuul job, both in the PR `check` gate and nightly
 in the `periodic-daily` pipeline.

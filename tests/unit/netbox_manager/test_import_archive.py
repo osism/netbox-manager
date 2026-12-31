@@ -3,13 +3,13 @@
 """Unit tests for ``import_archive`` (issue #256, Tier 8 of #232).
 
 ``import_archive`` (``netbox_manager.main``) extracts a ``netbox-export.tar.gz``
-into a temporary directory and rsyncs each extracted **directory** into the
-destination, skipping any top-level regular files. These tests cover its
-branches -- the missing-input guard, the per-directory rsync fan-out (argv,
-kwargs and call count), the non-directory skip, the rsync-failure branch, the
-outer failure wrapper and the path-traversal guard on extraction -- using
-**real** tarballs under ``tmp_path`` and the shared ``mock_subprocess``
-recorder, so no real rsync ever runs.
+into a temporary directory, rsyncs each extracted **directory** into the
+destination and leaves the archive's ``COMMIT_INFO.txt`` at its root. These tests
+cover its branches -- the missing-input guard, the per-directory rsync fan-out
+(argv, kwargs and call count), the commit info at the destination, the
+rsync-failure branch, the outer failure wrapper and the path-traversal guard on
+extraction -- using **real** tarballs under ``tmp_path`` and the shared
+``mock_subprocess`` recorder, so no real rsync ever runs.
 
 As with ``export_archive``, the command is Typer-decorated but directly
 callable; its defaults are ``typer.OptionInfo`` objects, so ``input_file`` /
@@ -29,20 +29,25 @@ import typer
 from netbox_manager import main
 
 
-def build_archive(tmp_path, name="netbox-export.tar.gz"):
+def build_archive(tmp_path, name="netbox-export.tar.gz", commit_info=True):
     """Write a real ``.tar.gz`` under ``tmp_path`` and return its path.
 
-    The archive holds two directories (``devicetypes/model.yml`` and
-    ``resources/100-init.yml``) plus a top-level regular ``COMMIT_INFO.txt`` --
-    the plain file exercises ``import_archive``'s non-directory skip, the two
-    directories drive the per-directory rsync fan-out.
+    The archive holds three directories (``devicetypes/model.yml``,
+    ``resources/100-init.yml`` and ``vars/000-global.yml``), which drive the
+    per-directory rsync fan-out, plus a top-level regular ``COMMIT_INFO.txt``
+    with the mode ``0600`` that ``export_archive`` gives it. ``commit_info=False``
+    leaves the file out, as an export outside a Git repository does.
     """
     stage = tmp_path / "stage"
     (stage / "devicetypes").mkdir(parents=True)
     (stage / "devicetypes" / "model.yml").write_text("marker\n")
     (stage / "resources").mkdir(parents=True)
     (stage / "resources" / "100-init.yml").write_text("[]\n")
-    (stage / "COMMIT_INFO.txt").write_text("commit info\n")
+    (stage / "vars").mkdir(parents=True)
+    (stage / "vars" / "000-global.yml").write_text("site: Discworld\n")
+    if commit_info:
+        (stage / "COMMIT_INFO.txt").write_text("commit info\n")
+        (stage / "COMMIT_INFO.txt").chmod(0o600)
 
     archive = tmp_path / name
     with tarfile.open(archive, "w:gz") as tar:
@@ -166,7 +171,7 @@ class TestMissingInput:
 
 
 class TestRsyncFanOut:
-    """Group 2 -- per-directory rsync and non-directory skip (main.py:1180-1201)."""
+    """Group 2 -- per-directory rsync."""
 
     def test_rsync_invoked_per_directory(self, tmp_path, mock_subprocess):
         archive = build_archive(tmp_path)
@@ -174,8 +179,8 @@ class TestRsyncFanOut:
 
         main.import_archive(input_file=archive, destination=str(destination))
 
-        # One rsync per extracted directory; the plain COMMIT_INFO.txt is skipped.
-        assert len(mock_subprocess.run_calls) == 2
+        # One rsync per extracted directory; none for the plain COMMIT_INFO.txt.
+        assert len(mock_subprocess.run_calls) == 3
         synced = set()
         for argv, kwargs in mock_subprocess.run_calls:
             assert kwargs == {"capture_output": True, "text": True}
@@ -189,7 +194,124 @@ class TestRsyncFanOut:
             assert os.path.isdir(destination / item)
             synced.add(item)
         # os.listdir order is arbitrary -> compare as a set.
-        assert synced == {"devicetypes", "resources"}
+        assert synced == {"devicetypes", "resources", "vars"}
+
+
+class TestCommitInfo:
+    """``COMMIT_INFO.txt`` at the root of the destination."""
+
+    @pytest.fixture
+    def destination(self, tmp_path):
+        directory = tmp_path / "dest"
+        directory.mkdir()
+        return directory
+
+    @pytest.fixture
+    def earlier_import(self, destination):
+        """The file an earlier import left at the destination."""
+        commit_info = destination / "COMMIT_INFO.txt"
+        commit_info.write_text("earlier commit\n")
+        return commit_info
+
+    def test_commit_info_written_to_destination(self, tmp_path, mock_subprocess):
+        archive = build_archive(tmp_path)
+        destination = tmp_path / "dest"
+
+        main.import_archive(input_file=archive, destination=str(destination))
+
+        assert (destination / "COMMIT_INFO.txt").read_text() == "commit info\n"
+
+    def test_commit_info_creates_missing_destination(self, tmp_path, mock_subprocess):
+        # Without a directory in the archive, no rsync target creates the destination.
+        commit_info = tmp_path / "commit-info"
+        commit_info.write_text("commit info\n")
+        archive = tmp_path / "netbox-export.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(commit_info, arcname="COMMIT_INFO.txt")
+        destination = tmp_path / "missing" / "dest"
+
+        main.import_archive(input_file=str(archive), destination=str(destination))
+
+        assert (destination / "COMMIT_INFO.txt").read_text() == "commit info\n"
+
+    def test_commit_info_replaces_earlier_import(
+        self, tmp_path, mock_subprocess, destination, earlier_import
+    ):
+        archive = build_archive(tmp_path)
+
+        main.import_archive(input_file=archive, destination=str(destination))
+
+        assert earlier_import.read_text() == "commit info\n"
+
+    def test_commit_info_replaces_dangling_link(
+        self, tmp_path, mock_subprocess, destination
+    ):
+        archive = build_archive(tmp_path)
+        outside = tmp_path / "outside.txt"
+        commit_info = destination / "COMMIT_INFO.txt"
+        commit_info.symlink_to(outside)
+
+        main.import_archive(input_file=archive, destination=str(destination))
+
+        # Written in place of the link, not through it.
+        assert not commit_info.is_symlink()
+        assert commit_info.read_text() == "commit info\n"
+        assert not outside.exists()
+
+    def test_commit_info_mode_follows_umask(
+        self, tmp_path, mock_subprocess, destination
+    ):
+        archive = build_archive(tmp_path)
+
+        # A umask whose result is neither 0600 (the mode in the archive) nor 0644.
+        previous = os.umask(0o027)
+        try:
+            main.import_archive(input_file=archive, destination=str(destination))
+        finally:
+            os.umask(previous)
+
+        mode = (destination / "COMMIT_INFO.txt").stat().st_mode & 0o777
+        assert mode == 0o666 & ~0o027
+
+    def test_archive_without_commit_info_removes_stale_file(
+        self, tmp_path, mock_subprocess, destination, earlier_import
+    ):
+        archive = build_archive(tmp_path, commit_info=False)
+
+        # Returns without typer.Exit, which is exit code 0.
+        main.import_archive(input_file=archive, destination=str(destination))
+
+        assert not earlier_import.exists()
+        assert len(mock_subprocess.run_calls) == 3
+
+    @pytest.mark.parametrize("earlier", [True, False])
+    def test_rsync_failure_leaves_no_commit_info(
+        self, tmp_path, mock_subprocess, destination, earlier
+    ):
+        archive = build_archive(tmp_path)
+        commit_info = destination / "COMMIT_INFO.txt"
+        if earlier:
+            commit_info.write_text("earlier commit\n")
+        mock_subprocess.run_returncode = 1
+
+        with pytest.raises(typer.Exit) as exc_info:
+            main.import_archive(input_file=archive, destination=str(destination))
+
+        assert exc_info.value.exit_code == 1
+        assert not commit_info.exists()
+
+    def test_bad_tarball_keeps_existing_commit_info(
+        self, tmp_path, mock_subprocess, destination, earlier_import
+    ):
+        bad = tmp_path / "netbox-export.tar.gz"
+        bad.write_bytes(b"not a tarball at all")
+
+        with pytest.raises(typer.Exit) as exc_info:
+            main.import_archive(input_file=str(bad), destination=str(destination))
+
+        assert exc_info.value.exit_code == 1
+        # Nothing was synced, so the earlier commit still describes the files.
+        assert earlier_import.read_text() == "earlier commit\n"
 
 
 class TestFailureBranches:

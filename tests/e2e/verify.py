@@ -5,7 +5,7 @@ This standalone script connects to the NetBox instance provisioned by
 ``deploy_netbox.sh`` using the same credentials as ``netbox-manager``
 (``NETBOX_MANAGER_URL`` / ``NETBOX_MANAGER_TOKEN``) and checks that the
 objects, counts, and relations pinned in :mod:`expected` were created
-from the bundled ``example/`` data.
+from the bundled ``example/`` data and the fixtures in ``tests/e2e/``.
 
 It is intentionally not a ``pytest`` test so that ``pytest tests/unit``
 (the fast CI gate) never collects it. It exits ``0`` when every
@@ -86,9 +86,16 @@ def check_devices(api: pynetbox.api, results: List[Result]) -> None:
 
 
 def check_tenant_site_location(api: pynetbox.api, results: List[Result]) -> None:
-    """Assert the tenant, site, and location exist with their slugs."""
+    """Assert the tenant, its description, the site, and the location."""
     tenant = api.tenancy.tenants.get(slug=expected.TENANT_SLUG)
     _record(results, f"tenant {expected.TENANT_SLUG}", tenant is not None, "not found")
+    description = getattr(tenant, "description", None)
+    _record(
+        results,
+        f"tenant {expected.TENANT_SLUG} description",
+        description == expected.TENANT_DESCRIPTION,
+        f"expected {expected.TENANT_DESCRIPTION!r}, got {description!r}",
+    )
 
     site = api.dcim.sites.get(slug=expected.SITE_SLUG)
     _record(results, f"site {expected.SITE_SLUG}", site is not None, "not found")

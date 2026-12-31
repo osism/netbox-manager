@@ -8,8 +8,12 @@ NetBox instead of mocking it:
    [kind](https://kind.sigs.k8s.io/) cluster using the pinned
    [netbox-chart](https://github.com/netbox-community/netbox-chart)
    Helm chart.
-2. **Apply** — run `netbox-manager run --fail-fast` against the bundled
-   `example/` data (device types + numbered resources).
+2. **Apply** — copy the bundled `example/` data (device types +
+   numbered resources) and add a global variable (`vars/`) and a resource
+   that uses it (`resources/`). Pack the copy with `netbox-manager
+   export-archive`, restore it with `netbox-manager import-archive`, and
+   compare the result with the copy and with the current commit. Then run
+   `netbox-manager run --fail-fast` against the imported files.
 3. **Verify** — assert the resulting state through the NetBox REST API
    with `pynetbox` (`verify.py`) and run `netbox-manager validate`.
 
@@ -26,6 +30,7 @@ Install these and make sure the Docker daemon is running:
 - [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Helm](https://helm.sh/docs/intro/install/)
+- `rsync`, which `netbox-manager import-archive` calls
 - `netbox-manager` and `pynetbox` on the active Python environment:
 
   ```bash
@@ -84,6 +89,8 @@ what the client uses. Re-check this when bumping the chart toward `v4.7`.
   prefixes, tenant/site/location, rack);
 - the 16 device names;
 - tenant/site/location slugs;
+- the description of the tenant, which comes from the global variable in
+  `vars/000-global.yml`;
 - the OOB VLAN (vid 100, role `OOB`);
 - the four prefixes;
 - `testbed-node-0:Ethernet0` as an access port with the `OOB Testbed`
@@ -108,7 +115,11 @@ export NETBOX_MANAGER_URL=http://127.0.0.1:8080
 export NETBOX_MANAGER_TOKEN=<token printed by make e2e-up>
 export NETBOX_MANAGER_IGNORE_SSL_ERRORS=true
 # ... run `netbox-manager run`, inspect the live counts, update
-# expected.py, then re-run tests/e2e/verify.py until it is green.
+# expected.py. Set the tenant description, which is not part of example/:
+NETBOX_MANAGER_RESOURCES=tests/e2e/resources \
+  NETBOX_MANAGER_VARS=tests/e2e/vars \
+  netbox-manager run --skipdtl --skipmtl
+# Then re-run tests/e2e/verify.py until it is green.
 make e2e-down
 ```
 
